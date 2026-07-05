@@ -1,0 +1,237 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+enum Role {
+  CUSTOMER
+  OFFICER
+  ADMIN
+}
+
+enum TxStatus {
+  COMPLETED
+  BLOCKED
+  ESCROW_HOLD
+  CANCELLED
+}
+
+enum TxType {
+  UPI_PAYMENT
+  REFUND
+  SALARY
+  FRAUD_SHIELD
+}
+
+enum RiskStatus {
+  SAFE
+  WRONG_BENEFICIARY
+  AMOUNT_ANOMALY
+  SCAM_DETECTED
+  HIGH_RISK
+}
+
+enum DisputeStatus {
+  IN_REVIEW
+  RESOLVED
+  REJECTED
+}
+
+enum RecoveryStage {
+  FUNDS_FROZEN
+  DISPUTE_FILED
+  RECLAIMED
+}
+
+enum FamilyStatus {
+  ACTIVE
+  PENDING
+}
+
+enum NotificationType {
+  SECURITY
+  TRANSACTION
+  FAMILY
+}
+
+model User {
+  id               String            @id @default(uuid()) @db.Uuid
+  email            String            @unique
+  phone            String            @unique
+  passwordHash     String
+  name             String
+  role             Role              @default(CUSTOMER)
+  balance          Float             @default(0.0)
+  upiId            String            @unique
+  dailyLimit       Float             @default(100000.0)
+  spentToday       Float             @default(0.0)
+  isLocked         Boolean           @default(false)
+  isDeleted        Boolean           @default(false)
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+  devices          TrustedDevice[]
+  beneficiaries    Beneficiary[]
+  transactions     Transaction[]
+  disputes         Dispute[]         @relation("DisputeReporter")
+  familyMembers    FamilyCircle[]
+  notifications    Notification[]
+  auditLogs        AuditLog[]
+  officerReviews   OfficerReview[]
+
+  @@index([email])
+  @@index([phone])
+}
+
+model TrustedDevice {
+  id           String    @id @default(uuid()) @db.Uuid
+  userId       String    @db.Uuid
+  deviceId     String    @unique
+  deviceName   String
+  ipAddress    String
+  lastActiveAt DateTime  @default(now())
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  user         User      @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+}
+
+model Beneficiary {
+  id                 String    @id @default(uuid()) @db.Uuid
+  userId             String    @db.Uuid
+  name               String
+  upiId              String
+  accountNo          String?
+  ifsc               String?
+  bankName           String?
+  trustScore         Int       @default(90)
+  scamProbability    Int       @default(0)
+  totalPayments      Int       @default(0)
+  lastPaymentAmount  Float     @default(0.0)
+  isDeleted          Boolean   @default(false)
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+  user               User      @relation(fields: [userId], references: [id])
+
+  @@unique([userId, upiId])
+  @@index([userId])
+}
+
+model Transaction {
+  id             String            @id @default(uuid()) @db.Uuid
+  senderId       String            @db.Uuid
+  title          String
+  subtitle       String?
+  amount         Float
+  status         TxStatus          @default(COMPLETED)
+  type           TxType            @default(UPI_PAYMENT)
+  aiRiskScore    Int               @default(0)
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+  sender         User              @relation(fields: [senderId], references: [id])
+  riskAssessment RiskAssessment?
+  disputes       Dispute[]
+
+  @@index([senderId])
+  @@index([createdAt])
+}
+
+model RiskAssessment {
+  id              String      @id @default(uuid()) @db.Uuid
+  transactionId   String      @unique @db.Uuid
+  riskScore       Int
+  scamProbability Int
+  trustScore      Int
+  status          RiskStatus  @default(SAFE)
+  reasons         Json        // JSON list of strings
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+  transaction     Transaction @relation(fields: [transactionId], references: [id])
+
+  @@index([transactionId])
+}
+
+model Dispute {
+  id             String         @id @default(uuid()) @db.Uuid
+  transactionId  String         @db.Uuid
+  reporterId     String         @db.Uuid
+  caseId         String         @unique
+  incidentType   String
+  debitAccount   String
+  receiverBank   String
+  receiverUpi    String
+  receiverName   String
+  amount         Float
+  status         DisputeStatus  @default(IN_REVIEW)
+  recoveryStage  RecoveryStage  @default(FUNDS_FROZEN)
+  evidenceLogs   String
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+  transaction    Transaction    @relation(fields: [transactionId], references: [id])
+  reporter       User           @relation("DisputeReporter", fields: [reporterId], references: [id])
+  officerReviews OfficerReview[]
+
+  @@index([transactionId])
+  @@index([reporterId])
+  @@index([caseId])
+}
+
+model FamilyCircle {
+  id        String       @id @default(uuid()) @db.Uuid
+  userId    String       @db.Uuid
+  name      String
+  phone     String
+  role      String
+  status    FamilyStatus @default(PENDING)
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
+  user      User         @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+}
+
+model Notification {
+  id        String           @id @default(uuid()) @db.Uuid
+  userId    String           @db.Uuid
+  title     String
+  message   String
+  type      NotificationType @default(TRANSACTION)
+  read      Boolean          @default(false)
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
+  user      User             @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+}
+
+model AuditLog {
+  id        String   @id @default(uuid()) @db.Uuid
+  actorId   String?  @db.Uuid
+  action    String
+  details   Json
+  ipAddress String
+  createdAt DateTime @default(now())
+  actor     User?    @relation(fields: [actorId], references: [id])
+
+  @@index([actorId])
+}
+
+model OfficerReview {
+  id             String   @id @default(uuid()) @db.Uuid
+  disputeId      String   @db.Uuid
+  reviewerId     String   @db.Uuid
+  recommendation String
+  decision       String   // e.g. "APPROVE", "REJECT"
+  comment        String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  dispute        Dispute  @relation(fields: [disputeId], references: [id])
+  reviewer       User     @relation(fields: [reviewerId], references: [id])
+
+  @@index([disputeId])
+  @@index([reviewerId])
+}
